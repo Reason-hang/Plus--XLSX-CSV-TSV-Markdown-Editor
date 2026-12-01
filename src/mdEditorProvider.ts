@@ -4,6 +4,7 @@ import * as path from 'path';
 import { validateWebviewMessage } from './shared/webviewMessageSchema';
 import { MdToolbarStorage } from './shared/mdToolbarStorage';
 import { MarkdownThemeService } from './shared/markdownThemeService';
+import { isMarkdownAppearanceColorKey, markdownAppearanceColorKeys, normalizeMarkdownAppearanceColor, resolveMarkdownAppearanceColor } from './shared/markdownAppearancePresets';
 import { isPathWithin, isPathWithinRealpath } from './shared/pathSafety';
 import { isAllowedExternalUri } from './shared/externalUri';
 import { writeBufferFileAtomically, writeTextFileAtomically } from './shared/atomicFile';
@@ -14,8 +15,8 @@ import type { IncomingMessage } from 'http';
 import { VERSION_HISTORY_RETENTION_MS, VERSION_HISTORY_MAX_ENTRIES, VERSION_HISTORY_MAX_TOTAL_BYTES, buildGroupedVersionHistoryItems, formatVersionHistoryTimestamp, getVersionHistoryFile, getVersionHistoryDir, isSafeSnapshotFile as isSafeHistorySnapshotFile } from './shared/versionHistory';
 
 const appearanceDefaults: Record<string, string> = {
-    markBackgroundColor: '#FF4E00', markTextColor: 'inherit', markFontWeight: 'inherit',
-    markPadding: '0 2px', markBorderRadius: '2px', headingColor: '#569CD6',
+    markTextColor: 'inherit', markFontWeight: 'inherit',
+    markPadding: '0 2px', markBorderRadius: '2px',
     previewBackgroundColor: '', previewTextColor: '', previewFontSize: '', previewLineHeight: '',
     editorFontSize: '16px', editorLineHeight: '1.8'
 };
@@ -50,6 +51,7 @@ export class MDEditorProvider implements vscode.CustomReadonlyEditorProvider, vs
     private readonly scrollDiagnosticsOutput = vscode.window.createOutputChannel('XLSX Viewer Markdown Scroll Diagnostics');
     private readonly themeChange: vscode.Disposable;
     private isExportingPdf = false;
+    private appearanceColorWrites = Promise.resolve();
 
     private async withHistoryLock<T>(key: string, operation: () => Promise<T>): Promise<T> {
         const previous = this.historyTasks.get(key) ?? Promise.resolve();
@@ -114,9 +116,13 @@ export class MDEditorProvider implements vscode.CustomReadonlyEditorProvider, vs
 
     private getAppearanceSettings(): Record<string, string> {
         const cfg = vscode.workspace.getConfiguration('xlsxViewer');
-        return Object.fromEntries(Object.entries(appearanceDefaults).map(([key, fallback]) =>
+        const appearance = Object.fromEntries(Object.entries(appearanceDefaults).map(([key, fallback]) =>
             [key, sanitizeAppearanceValue(cfg.get(`md.${key}`, fallback), fallback)]
         ));
+        for (const key of markdownAppearanceColorKeys) {
+            appearance[key] = resolveMarkdownAppearanceColor(key, cfg.get(`md.${key}`));
+        }
+        return appearance;
     }
 
     async openCustomDocument(
@@ -600,6 +606,21 @@ export class MDEditorProvider implements vscode.CustomReadonlyEditorProvider, vs
                         try {
                             const s = message.settings || {};
                             const cfg = vscode.workspace.getConfiguration('xlsxViewer');
+                            if (Object.keys(s).length === 1 && s.appearance && typeof s.appearance === 'object') {
+                                const entries = Object.entries(s.appearance);
+                                if (entries.length === 1) {
+                                    const [key, value] = entries[0];
+                                    const color = isMarkdownAppearanceColorKey(key) ? normalizeMarkdownAppearanceColor(key, value) : undefined;
+                                    if (color) {
+                                        this.appearanceColorWrites = this.appearanceColorWrites
+                                            .then(() => cfg.update(`md.${key}`, color, vscode.ConfigurationTarget.Global))
+                                            .catch(error => { console.error('Failed to persist Markdown preview color:', error); });
+                                        await this.appearanceColorWrites;
+                                    }
+                                }
+                                await webviewPanel.webview.postMessage({ command: 'markdownAppearanceUpdated', appearance: this.getAppearanceSettings() });
+                                break;
+                            }
                             if (typeof s.autoSaveDelayOverride === 'number') {
                                 const override = Math.max(0, Math.min(30000, Math.round(s.autoSaveDelayOverride)));
                                 await this.context.globalState.update('autoSaveDelayOverride.md', override);

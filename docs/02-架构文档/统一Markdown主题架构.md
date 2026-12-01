@@ -79,11 +79,12 @@ XLSX 插件由扩展宿主读取配置，校验外置 CSS 后把内容作为独�
 
 | 分组 | 字段 | 作用 |
 | --- | --- | --- |
-| `<mark>` | `markBackgroundColor`、`markTextColor`、`markFontWeight`、`markPadding`、`markBorderRadius` | 统一重点高亮外观 |
+| 强调与标题 | `previewBoldTextColor`、`headingColor` | 显式粗体字色和标题配色预设 |
+| `<mark>` | `markBackgroundColor`、`markTextColor`、`markFontWeight`、`markPadding`、`markBorderRadius` | 背景色使用预设，其余高亮样式由对应设置控制 |
 | 预览 | `previewBackgroundColor`、`previewTextColor`、`previewFontSize`、`previewLineHeight` | 调整右侧阅读视图；留空时跟随 IDE 主题 |
 | 编辑 | `editorFontSize`、`editorLineHeight` | 调整左侧 Markdown 源码编辑区 |
 
-扩展新字段时，只需同步更新 `package.json`、`getMarkdownSettings`、`updateSettings`、设置面板定义、验证脚本和文档；CSS 变量和配置对象保持稳定，避免每次视觉微调都重新设计架构。宿主在写入和发送 Webview 前拒绝声明分隔符、HTML 尖括号、远程 `url()` 和脚本表达式，防止受控配置退化为 CSS 注入入口。
+三项颜色的选项和默认值由 `package.json` 定义，`markdownAppearancePresets.ts` 为宿主与 Webview 提供相同的读取和校验。外观面板通过 `updateSettings` 的单字段消息保存选项，宿主返回配置结果，CSS 变量驱动预览。其他外观字段仍经现有安全检查。
 
 ## 兼容与安全边界
 
@@ -97,6 +98,8 @@ XLSX 插件由扩展宿主读取配置，校验外置 CSS 后把内容作为独�
 2. xlsxViewer.md.mark* 和 preview* 固定设置。
 3. 外置 markdown-theme.css。
 4. Markdown 正文内的安全 HTML；`<style>` 标签会在渲染净化阶段移除，主题规则应放在外置 CSS。
+
+三项预设在 `#markdownPreview` 内的专用规则优先于外置主题的常规同类样式。测试时同时查看普通表头和显式加粗单元格，防止颜色扩散到结构样式。
 
 外置主题是用户配置文件，加载前会进行路径、大小、资源和全局选择器校验。Markdown 渲染结果还会移除脚本、`<style>`、事件属性和不安全链接；Mermaid 使用 `securityLevel: strict`。manifest 的 SHA-256 不匹配只提示修复建议，不阻断 CSS 本身加载。
 

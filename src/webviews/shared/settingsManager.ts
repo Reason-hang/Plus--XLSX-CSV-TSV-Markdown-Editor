@@ -6,8 +6,9 @@ export interface SettingDefinition {
     onChange: (value: any) => void;
     defaultValue?: boolean | number;
     tooltip?: string;
-    inputType?: 'checkbox' | 'radio' | 'number' | 'text';
+    inputType?: 'checkbox' | 'radio' | 'number' | 'text' | 'select';
     defaultTextValue?: string;
+    options?: { value: string; label: string }[];
     placeholder?: string;
     groupName?: string;
     value?: string;
@@ -79,14 +80,19 @@ export class SettingsManager {
                 const safeLabel = this.escapeHtml(s.label);
                 const tooltip = s.tooltip && s.tooltip.trim().length > 0 ? s.tooltip : s.label;
                 const safeDescription = this.escapeHtml(tooltip);
-                const inputType = s.inputType === 'radio' ? 'radio' : s.inputType === 'number' ? 'number' : s.inputType === 'text' ? 'text' : 'checkbox';
+                const inputType = s.inputType || 'checkbox';
                 const safeGroupName = this.escapeHtml(s.groupName || '');
                 const safeValue = this.escapeHtml(s.value || '');
                 const safeClassName = this.escapeHtml((s.className || '').trim());
                 const groupAttr = inputType === 'radio' && safeGroupName ? ` name="${safeGroupName}"` : '';
                 const valueAttr = inputType === 'radio' ? ` value="${safeValue}"` : '';
                 const extraClass = safeClassName ? ` ${safeClassName}` : '';
-                if (inputType === 'text') {
+                if (inputType === 'select') {
+                    const options = (s.options || []).map(({ value, label }) =>
+                        `<option value="${this.escapeHtml(value)}"${value === s.defaultTextValue ? ' selected' : ''}>${this.escapeHtml(label)}</option>`
+                    ).join('');
+                    html += `<label class="setting-item setting-number-item${extraClass}" for="${safeId}"><span class="setting-copy"><span class="setting-label">${safeLabel}</span><span class="setting-description">${safeDescription}</span></span><select id="${safeId}">${options}</select></label>`;
+                } else if (inputType === 'text') {
                     const textValue = this.escapeHtml(s.defaultTextValue || '');
                     const placeholder = this.escapeHtml(s.placeholder || '');
                     html += `<label class="setting-item setting-number-item${extraClass}" for="${safeId}"><span class="setting-copy"><span class="setting-label">${safeLabel}</span><span class="setting-description">${safeDescription}</span></span><input type="text" id="${safeId}" value="${textValue}" placeholder="${placeholder}"/></label>`;
@@ -111,12 +117,18 @@ export class SettingsManager {
         const sections = new Map<string, boolean>();
         settings.forEach(s => {
             sections.set(s.section || I18n.t('settings.general', 'General'), true);
-            const input = this.panel!.querySelector(`#${s.id}`) as HTMLInputElement | null;
+            const input = this.panel!.querySelector(`#${s.id}`);
             if (input && input.parentElement) {
                 const labelSpan = input.parentElement.querySelector('.setting-label') as HTMLSpanElement | null;
                 if (labelSpan) labelSpan.textContent = s.label;
                 const tip = input.parentElement.querySelector('.setting-description') as HTMLSpanElement | null;
                 if (tip) tip.textContent = s.tooltip || s.label;
+                if (input instanceof HTMLSelectElement) {
+                    const labels = new Map(s.options?.map(option => [option.value, option.label]));
+                    for (const option of Array.from(input.options)) {
+                        option.textContent = labels.get(option.value) ?? option.textContent;
+                    }
+                }
             }
         });
         const sectionNames = Array.from(sections.keys());
@@ -148,8 +160,12 @@ export class SettingsManager {
 
         // Wire up settings
         this.settings.forEach(setting => {
-            const el = document.getElementById(setting.id) as HTMLInputElement;
-            if (el) {
+            const el = document.getElementById(setting.id);
+            if (el instanceof HTMLSelectElement) {
+                el.addEventListener('change', () => setting.onChange(el.value));
+                return;
+            }
+            if (el instanceof HTMLInputElement) {
                 if (setting.defaultValue !== undefined) {
                     if (setting.inputType === 'number') {
                         el.value = String(setting.defaultValue);

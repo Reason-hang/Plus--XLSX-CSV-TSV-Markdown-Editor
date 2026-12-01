@@ -55,7 +55,7 @@ async function complexSaveAndSwitch() {
     try {
         assert.strictEqual(ctx.preview.contentEditable, 'true');
         const notice = ctx.preview.querySelector('[data-preview-source-notice]');
-        assert(notice?.textContent.includes('仅可编辑可定位的文字'));
+        assert(notice?.textContent.includes('预览编辑说明'));
         assert(ctx.w.document.querySelector('#formattingToolbar [data-format="bold"]').disabled);
         edit(ctx, mapped(ctx, '第一段独有文字'), '第一段已经修改。');
         edit(ctx, mapped(ctx, '列表原句'), '列表已经修改');
@@ -63,6 +63,7 @@ async function complexSaveAndSwitch() {
         let expected = source.replace('第一段独有文字', '第一段已经修改').replace('列表原句', '列表已经修改').replace('高亮保留', '高亮已修改');
         notice.querySelector('[data-preview-source-action="split"]').click();
         await wait(80);
+        assert(ctx.preview.querySelector('.preview-source-notice')?.textContent.startsWith('分屏编辑说明'));
         const editor = ctx.w.document.getElementById('markdownEditor');
         assert(!ctx.w.document.querySelector('#formattingToolbar [data-format="bold"]').disabled);
         assert.strictEqual(editor.value, expected.replace(/\r\n/g, '\n'), 'textarea displays normalized line endings');
@@ -366,6 +367,68 @@ async function splitPreviewReadyBeforeFirstFrame() {
     } finally { ctx.dom.window.close(); }
 }
 
+async function previewColorPresets() {
+    const source = '# 标题\n\n普通文字、**明确重点**、<mark>持久高亮</mark>。\n\n| 普通表头 |\n| --- |\n| **表格重点** |\n';
+    const ctx = await create(source);
+    const { w } = ctx;
+    try {
+        const fields = [
+            ['PreviewBoldTextColor', 'previewBoldTextColor', '--xlsx-viewer-md-bold-color', ['向日葵金', '玫瑰红', '紫色'], ['#FDB833', '#E03E6B', '#B191FF']],
+            ['MarkBackgroundColor', 'markBackgroundColor', '--xlsx-viewer-md-mark-background', ['火焰橙', '玫瑰红', '紫色'], ['#FF4E00', '#E03E6B', '#B191FF']],
+            ['HeadingColor', 'headingColor', '--xlsx-viewer-md-heading-color', ['蓝色', '栗子色', '玫瑰红', '紫色'], ['#569CD6', '#C48354', '#E03E6B', '#B191FF']]
+        ];
+        for (const [id, key, variable, names, values] of fields) {
+            const select = w.document.getElementById('txt' + id);
+            assert(select instanceof w.HTMLSelectElement);
+            assert.deepEqual(Array.from(select.options, option => option.textContent), names);
+            assert.deepEqual(Array.from(select.options, option => option.value), values);
+            assert.equal(select.value, values[0]);
+            assert.equal(w.document.documentElement.style.getPropertyValue(variable), values[0]);
+            select.value = values[1];
+            select.dispatchEvent(new w.Event('change', { bubbles: true }));
+            assert.deepEqual(JSON.parse(JSON.stringify(ctx.messages.at(-1))), {
+                command: 'updateSettings', settings: { appearance: { [key]: values[1] } }
+            });
+            assert.equal(w.document.documentElement.style.getPropertyValue(variable), values[1]);
+        }
+        w.postMessage({ command: 'markdownAppearanceUpdated', appearance: { previewBoldTextColor: '#B191FF', headingColor: '#C48354', markBackgroundColor: '#E03E6B' } }, '*');
+        await wait(30);
+        assert.equal(w.document.getElementById('txtPreviewBoldTextColor').value, '#B191FF');
+        w.document.getElementById('toggleEditModeButton').click();
+        await wait(90);
+        assert.equal(w.document.getElementById('markdownEditor').value, source);
+        assert.ok(ctx.preview.querySelector('td strong'));
+        assert.equal(ctx.preview.querySelector('th strong'), null);
+        w.document.getElementById('saveEditsButton').click();
+        assert.equal(saves(ctx).at(-1)?.text, source);
+        ack(ctx);
+        await wait(90);
+        w.document.getElementById('toggleEditModeButton').click();
+        await wait(90);
+        const tail = mapped(ctx, '。');
+        const selection = w.getSelection();
+        selection.collapse(tail.firstChild, tail.textContent.length);
+        const textInput = new w.InputEvent('beforeinput', { inputType: 'insertText', data: '追加！', bubbles: true, cancelable: true });
+        tail.dispatchEvent(textInput);
+        assert.equal(textInput.defaultPrevented, false);
+        edit(ctx, tail, tail.textContent + '追加！');
+        const expected = source.replace('</mark>。', '</mark>。追加！');
+        assert.equal(w.document.getElementById('markdownEditor').value, expected);
+        selection.collapse(tail.firstChild, tail.textContent.length);
+        const enter = new w.InputEvent('beforeinput', { inputType: 'insertParagraph', bubbles: true, cancelable: true });
+        tail.dispatchEvent(enter);
+        assert.equal(enter.defaultPrevented, true);
+        const paragraph = tail.closest('p');
+        selection.collapse(paragraph, paragraph.childNodes.length);
+        const unsafeInput = new w.InputEvent('beforeinput', { inputType: 'insertText', data: '越界', bubbles: true, cancelable: true });
+        paragraph.dispatchEvent(unsafeInput);
+        assert.equal(unsafeInput.defaultPrevented, true);
+        w.document.getElementById('saveEditsButton').click();
+        assert.equal(saves(ctx).at(-1)?.text, expected);
+        assert.deepEqual(ctx.errors, []);
+    } finally { w.close(); }
+}
+
 async function extraSample(file) {
     const source = fs.readFileSync(file, 'utf8');
     const ctx = await create(source);
@@ -417,6 +480,7 @@ async function extraSample(file) {
 }
 
 (async () => {
+    await previewColorPresets();
     await splitPreviewReadyBeforeFirstFrame();
     await complexSaveAndSwitch();
     await saveInFlight();
@@ -431,5 +495,5 @@ async function extraSample(file) {
     await mappedCrossParagraphSelection();
     await mappedSplitConflictRecovery();
     if (process.env.MD_PREVIEW_SAMPLE) await extraSample(process.env.MD_PREVIEW_SAMPLE);
-    console.log('预览保真测试通过：复杂文档局部修改、字节对照、切换、保存中继续编辑、自动保存及草稿恢复。');
+    console.log('预览保真测试通过：三项预设、分屏提示、复杂文档局部修改、字节对照、自动保存及草稿恢复。');
 })().catch(error => { console.error(error); process.exitCode = 1; });

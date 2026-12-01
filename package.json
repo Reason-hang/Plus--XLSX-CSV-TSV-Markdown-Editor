@@ -2,7 +2,7 @@
     "name": "xlsx-viewer",
     "displayName": "XLSX, CSV, TSV & Markdown Editor",
     "description": "View and edit xlsx files with colors, fonts and styles (supporting in-table editing), and view and edit CSV, TSV & Markdown files in VS Code. This is an open-source project.",
-    "version": "2.1.1-local.1",
+    "version": "2.1.1-local.2",
     "publisher": "muhammad-ahmad",
     "engines": {
         "vscode": "^1.74.0"
@@ -338,10 +338,17 @@
                     "default": false,
                     "description": "Move the Enable/Disable MD buttons near Help & Feedback instead of keeping them at the start of the toolbar."
                 },
+                "xlsxViewer.md.previewBoldTextColor": {
+                    "type": "string",
+                    "enum": ["#FDB833", "#E03E6B", "#B191FF"],
+                    "default": "#FDB833",
+                    "description": "Preset text color for explicitly bold text in the Markdown preview."
+                },
                 "xlsxViewer.md.markBackgroundColor": {
                     "type": "string",
+                    "enum": ["#FF4E00", "#E03E6B", "#B191FF"],
                     "default": "#FF4E00",
-                    "description": "Global background color for <mark> text in the Markdown preview."
+                    "description": "Preset background color for <mark> text in the Markdown preview."
                 },
                 "xlsxViewer.md.markTextColor": {
                     "type": "string",
@@ -365,8 +372,9 @@
                 },
                 "xlsxViewer.md.headingColor": {
                     "type": "string",
+                    "enum": ["#569CD6", "#C48354", "#E03E6B", "#B191FF"],
                     "default": "#569CD6",
-                    "description": "Color for all Markdown preview heading levels (h1-h6)."
+                    "description": "Preset color for Markdown preview headings (h1-h6)."
                 },
                 "xlsxViewer.md.previewBackgroundColor": {
                     "type": "string",

@@ -29,6 +29,7 @@ import { ToolbarManager } from '../shared/toolbarManager';
 import { applyToolbarLayout } from '../shared/toolbarLayout';
 import { Utils } from '../shared/utils';
 import { MdToolbarController } from './mdToolbarController';
+import { MarkdownAppearanceColorKey, markdownAppearanceColorKeys, markdownAppearancePresets, normalizeMarkdownAppearanceColor, resolveMarkdownAppearanceColor } from '../../shared/markdownAppearancePresets';
 import { getPreviewEditTrailingNewlines, hasUnsafePreviewEditSource, reconcileEditorLineEndings } from './previewEditSafety';
 import { mappedPreviewDraft, preparePreviewSourceMapping, previewSourceValues, unwrapPreviewSourceRanges, PreviewBlockRange, PreviewSourceMapping } from './previewSourceMapping';
 import { Icons } from '../shared/icons';
@@ -340,13 +341,11 @@ turndownService.addRule('katexBlock', {
 import { detectIsRTL } from '../shared/rtlUtils';
 import { resolveHeadingId } from './anchorNavigation';
 
-type MarkdownAppearanceSettings = {
-    markBackgroundColor?: string;
+type MarkdownAppearanceSettings = Partial<Record<MarkdownAppearanceColorKey, string>> & {
     markTextColor?: string;
     markFontWeight?: string;
     markPadding?: string;
     markBorderRadius?: string;
-    headingColor?: string;
     previewBackgroundColor?: string;
     previewTextColor?: string;
     previewFontSize?: string;
@@ -354,6 +353,19 @@ type MarkdownAppearanceSettings = {
     editorFontSize?: string;
     editorLineHeight?: string;
 };
+
+const appearanceColorNames: Record<string, [string, string]> = {
+    '#FDB833': ['向日葵金', 'Sunflower Gold'],
+    '#FF4E00': ['火焰橙', 'Flame Orange'],
+    '#569CD6': ['蓝色', 'Blue'],
+    '#C48354': ['栗子色', 'Chestnut'],
+    '#E03E6B': ['玫瑰红', 'Rose Red'],
+    '#B191FF': ['紫色', 'Purple']
+};
+
+function appearanceInputId(key: string): string {
+    return `txt${key.charAt(0).toUpperCase()}${key.slice(1)}`;
+}
 
 function cssValueOrFallback(value: unknown, fallback: string): string {
     return typeof value === 'string' && value.trim() ? value.trim() : fallback;
@@ -369,12 +381,13 @@ function setOptionalCssValue(style: CSSStyleDeclaration, property: string, value
 
 function applyMarkdownAppearance(appearance?: MarkdownAppearanceSettings): void {
     const rootStyle = document.documentElement.style;
-    rootStyle.setProperty('--xlsx-viewer-md-mark-background', cssValueOrFallback(appearance?.markBackgroundColor, '#FF4E00'));
+    rootStyle.setProperty('--xlsx-viewer-md-bold-color', resolveMarkdownAppearanceColor('previewBoldTextColor', appearance?.previewBoldTextColor));
+    rootStyle.setProperty('--xlsx-viewer-md-mark-background', resolveMarkdownAppearanceColor('markBackgroundColor', appearance?.markBackgroundColor));
     rootStyle.setProperty('--xlsx-viewer-md-mark-color', cssValueOrFallback(appearance?.markTextColor, 'inherit'));
     rootStyle.setProperty('--xlsx-viewer-md-mark-font-weight', cssValueOrFallback(appearance?.markFontWeight, 'inherit'));
     rootStyle.setProperty('--xlsx-viewer-md-mark-padding', cssValueOrFallback(appearance?.markPadding, '0 2px'));
     rootStyle.setProperty('--xlsx-viewer-md-mark-border-radius', cssValueOrFallback(appearance?.markBorderRadius, '2px'));
-    rootStyle.setProperty('--xlsx-viewer-md-heading-color', cssValueOrFallback(appearance?.headingColor, '#569CD6'));
+    rootStyle.setProperty('--xlsx-viewer-md-heading-color', resolveMarkdownAppearanceColor('headingColor', appearance?.headingColor));
     setOptionalCssValue(rootStyle, '--xlsx-viewer-md-preview-background', appearance?.previewBackgroundColor);
     setOptionalCssValue(rootStyle, '--xlsx-viewer-md-preview-color', appearance?.previewTextColor);
     setOptionalCssValue(rootStyle, '--xlsx-viewer-md-preview-font-size', appearance?.previewFontSize);
@@ -1757,7 +1770,9 @@ function configurePreviewEditing(preview: HTMLElement, source: string, forceMapp
     notice.setAttribute('data-preview-source-notice', previewSourceMapping.key);
     notice.setAttribute('contenteditable', 'false');
     notice.innerHTML = previewSourceMapping.ranges.length
-        ? '为保护原文，仅可编辑可定位的文字；换行、格式和其他内容请在分屏源码中修改。 '
+        ? (isPreviewEditMode
+            ? '预览编辑说明：可修改能对应源码的文字。请切换分屏修改换行或格式。 '
+            : '分屏编辑说明：右侧可修改能对应源码的文字。请在左侧修改换行或格式。 ')
         : '此文档不能安全定位可编辑文字，请在分屏源码中修改。 ';
     if (isPreviewEditMode) notice.innerHTML += '<button type="button" data-preview-source-action="split">切换分屏</button>';
     preview.insertBefore(notice, preview.firstChild);
@@ -3049,10 +3064,15 @@ function applySettings(settings: any, persist = false) {
     currentSettings = { ...currentSettings, ...settings };
     applyMarkdownAppearance(currentSettings.appearance);
     applyExternalMarkdownTheme(currentSettings.theme);
+    for (const key of markdownAppearanceColorKeys) {
+        const select = document.getElementById(appearanceInputId(key));
+        if (select instanceof HTMLSelectElement) {
+            select.value = resolveMarkdownAppearanceColor(key, currentSettings.appearance?.[key]);
+        }
+    }
     for (const [key, value] of Object.entries(currentSettings.appearance || {})) {
-        const id = `txt${key.charAt(0).toUpperCase()}${key.slice(1)}`;
-        const input = document.getElementById(id) as HTMLInputElement | null;
-        if (input && input !== document.activeElement && typeof value === 'string') input.value = value;
+        const input = document.getElementById(appearanceInputId(key));
+        if (input instanceof HTMLInputElement && input !== document.activeElement && typeof value === 'string') input.value = value;
     }
 
     Utils.showPopupsEnabled = (currentSettings as any).showPopups !== false;
@@ -3304,6 +3324,24 @@ function createMdSettingsDefinitions(): SettingDefinition[] {
         currentSettings.appearance = { ...(currentSettings.appearance || {}), [key]: value };
         applySettings(currentSettings, true);
     };
+    const zh = I18n.getLanguage() === 'zh';
+    const appearanceColorSelect = (key: MarkdownAppearanceColorKey, label: string, tooltip: string): SettingDefinition => ({
+        id: appearanceInputId(key),
+        section: I18n.t('settings.sectionAppearance', 'Appearance'),
+        inputType: 'select',
+        className: 'md-color-preset',
+        label,
+        tooltip,
+        defaultTextValue: resolveMarkdownAppearanceColor(key, currentSettings.appearance?.[key]),
+        options: markdownAppearancePresets[key].enum.map(value => ({ value, label: appearanceColorNames[value]?.[zh ? 0 : 1] ?? value })),
+        onChange: (value: string) => {
+            const color = normalizeMarkdownAppearanceColor(key, value);
+            if (!color) return;
+            currentSettings.appearance = { ...(currentSettings.appearance || {}), [key]: color };
+            applyMarkdownAppearance(currentSettings.appearance);
+            vscode.postMessage({ command: 'updateSettings', settings: { appearance: { [key]: color } } });
+        }
+    });
     return [
         {
             id: 'chkWordWrap',
@@ -3482,17 +3520,10 @@ function createMdSettingsDefinitions(): SettingDefinition[] {
             },
             defaultValue: I18n.getLanguageSetting() === 'zh'
         },
-        {
-            id: 'txtMarkBackgroundColor',
-            label: I18n.getLanguage() === 'zh' ? '高亮背景色' : 'Highlight background',
-            section: I18n.t('settings.sectionAppearance', 'Appearance'),
-            inputType: 'text' as const,
-            className: 'setting-text setting-text-wide',
-            defaultTextValue: currentSettings.appearance?.markBackgroundColor || '#FF4E00',
-            placeholder: '#FF4E00',
-            tooltip: 'Background color for standard <mark> highlights, for example #FF4E00.',
-            onChange: (val: string) => appearanceValue('markBackgroundColor', val)
-        },
+        appearanceColorSelect('previewBoldTextColor', zh ? '粗体颜色' : 'Bold color',
+            zh ? 'Markdown 预览中显式加粗文字的颜色。' : 'Color of explicitly bold text in the Markdown preview.'),
+        appearanceColorSelect('markBackgroundColor', zh ? '高亮背景色' : 'Highlight background',
+            zh ? 'Markdown 预览中 <mark> 高亮的背景色。' : 'Background color of <mark> highlights in the Markdown preview.'),
         {
             id: 'txtMarkTextColor',
             label: I18n.getLanguage() === 'zh' ? '高亮文字颜色' : 'Highlight text color',
@@ -3537,17 +3568,8 @@ function createMdSettingsDefinitions(): SettingDefinition[] {
             tooltip: 'Border radius for <mark> highlights, for example 2px.',
             onChange: (val: string) => appearanceValue('markBorderRadius', val)
         },
-        {
-            id: 'txtHeadingColor',
-            label: I18n.getLanguage() === 'zh' ? '标题颜色' : 'Heading color',
-            section: I18n.t('settings.sectionAppearance', 'Appearance'),
-            inputType: 'text' as const,
-            className: 'setting-text setting-text-wide',
-            defaultTextValue: currentSettings.appearance?.headingColor || '#569CD6',
-            placeholder: '#569CD6',
-            tooltip: 'Color for all Markdown preview heading levels h1-h6, for example #569CD6.',
-            onChange: (val: string) => appearanceValue('headingColor', val)
-        },
+        appearanceColorSelect('headingColor', zh ? '标题颜色' : 'Heading color',
+            zh ? 'Markdown 预览中各级标题的颜色。' : 'Color of all headings in the Markdown preview.'),
         {
             id: 'txtPreviewBackgroundColor',
             label: I18n.getLanguage() === 'zh' ? '预览背景色' : 'Preview background',
@@ -3839,13 +3861,19 @@ window.addEventListener('message', (event) => {
         case 'initSettings':
         case 'settingsUpdated':
             if (m.settings) {
+                const previousLanguage = I18n.getLanguage();
                 I18n.init(m.settings.language, m.settings.vscodeLanguage);
+                if (I18n.getLanguage() !== previousLanguage) updateAllMdTranslations();
             }
             applySettings(m.settings, false);
             break;
 
         case 'setMarkdownTheme':
             applySettings({ theme: m.theme }, false);
+            break;
+
+        case 'markdownAppearanceUpdated':
+            applySettings({ appearance: m.appearance }, false);
             break;
 
         case 'saveResult':

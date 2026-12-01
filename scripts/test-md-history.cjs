@@ -11,6 +11,8 @@ const uri = filePath => ({ fsPath: filePath, scheme: 'file', toString: () => pat
 const disposable = { dispose() {} };
 let choice;
 let trustedRoots = [];
+const configValues = new Map();
+const configUpdates = [];
 const vscode = {
     Uri: { file: uri, parse: value => uri(fileURLToPath(value)), joinPath: (base, ...parts) => uri(path.join(base.fsPath, ...parts)) },
     commands: { executeCommand: async () => {} },
@@ -21,11 +23,18 @@ const vscode = {
         dispose() {}
     },
     QuickPickItemKind: { Separator: -1 },
+    ConfigurationTarget: { Global: 1 },
     env: { language: 'zh-cn' },
     workspace: {
         workspaceFolders: [],
         getWorkspaceFolder: () => undefined,
-        getConfiguration: () => ({ get: (key, fallback) => key === 'md.externalResourceRoots' ? trustedRoots : fallback }),
+        getConfiguration: () => ({
+            get: (key, fallback) => key === 'md.externalResourceRoots' ? trustedRoots : configValues.get(key) ?? fallback,
+            update: async (key, value, target) => {
+                configUpdates.push([key, value, target]);
+                configValues.set(key, value);
+            }
+        }),
         asRelativePath: value => value.fsPath,
         onDidChangeConfiguration: () => disposable,
         createFileSystemWatcher: () => ({ onDidChange: () => disposable, dispose() {} })
@@ -99,10 +108,32 @@ async function scenario(kind) {
             trustedRoots = [];
         }
         provider.getWebviewContent = () => '';
+        if (kind === 'snapshot') {
+            configValues.set('md.headingColor', '#123456');
+            configValues.set('md.markBackgroundColor', '#e03e6b');
+        }
         await provider.resolveCustomEditor({ uri: uri(documentPath) }, panel, {});
         assert.ok(receive, 'provider failed to register its message handler');
         await receive({ command: 'webviewReady' });
         if (kind === 'snapshot') {
+            const colors = sent.find(message => message.command === 'initSettings').settings.appearance;
+            assert.equal(colors.previewBoldTextColor, '#FDB833');
+            assert.equal(colors.markBackgroundColor, '#E03E6B');
+            assert.equal(colors.headingColor, '#569CD6');
+            const choose = appearance => receive({ command: 'updateSettings', settings: { appearance } });
+            await choose({ headingColor: '#EO3E6B' });
+            await choose({ headingColor: '#FDB833' });
+            await choose({ headingColor: '#C48354', markBackgroundColor: '#B191FF' });
+            assert.equal(configUpdates.length, 0, 'reject malformed, cross-palette and multi-key writes');
+            await Promise.all([
+                choose({ previewBoldTextColor: '#B191FF' }),
+                choose({ previewBoldTextColor: '#E03E6B' })
+            ]);
+            assert.deepEqual(configUpdates, [
+                ['md.previewBoldTextColor', '#B191FF', vscode.ConfigurationTarget.Global],
+                ['md.previewBoldTextColor', '#E03E6B', vscode.ConfigurationTarget.Global]
+            ]);
+            assert.equal(configValues.get('md.headingColor'), '#123456', 'unrelated legacy values must not be rewritten');
             const initial = sent.find(message => message.command === 'toolbarLayoutUpdated');
             const layout = { version: 1, order: ['search', 'rtl'], hidden: ['rtl'] };
             await receive({ command: 'saveMdToolbarLayout', layout, revision: initial.revision, requestId: 'save-1' });
@@ -119,7 +150,10 @@ async function scenario(kind) {
             await nextProvider.resolveCustomEditor({ uri: uri(documentPath) }, nextPanel, {});
             await reopenReceive({ command: 'webviewReady' });
             assert.deepStrictEqual(reopened.find(message => message.command === 'toolbarLayoutUpdated').layout.hidden, ['rtl']);
+            assert.equal(reopened.find(message => message.command === 'initSettings').settings.appearance.previewBoldTextColor, '#E03E6B');
             nextProvider.dispose();
+            configValues.clear();
+            configUpdates.length = 0;
         }
         if (kind === 'corrupt') {
             assert.strictEqual(await fs.promises.readFile(indexFile, 'utf8'), '{invalid');
@@ -301,5 +335,5 @@ async function verifyMarkdownPrintFallback() {
     for (const kind of ['snapshot', 'legacy', 'corrupt']) await scenario(kind);
     await verifyMarkdownEncoding();
     await verifyMarkdownPrintFallback();
-    console.log('Markdown Provider 测试：工具栏布局、旧历史、自动保存、外部修改保护、UTF-8 编码和打印回退均通过。');
+    console.log('Markdown Provider 测试：预设颜色单键写入与重开、工具栏布局、历史、保存、编码和打印回退均通过。');
 })().catch(error => { console.error(error); process.exitCode = 1; });
