@@ -374,7 +374,7 @@ async function previewColorPresets() {
     try {
         const fields = [
             ['PreviewBoldTextColor', 'previewBoldTextColor', '--xlsx-viewer-md-bold-color', ['向日葵金', '玫瑰红', '紫色'], ['#FDB833', '#E03E6B', '#B191FF']],
-            ['MarkBackgroundColor', 'markBackgroundColor', '--xlsx-viewer-md-mark-background', ['火焰橙', '玫瑰红', '紫色'], ['#FF4E00', '#E03E6B', '#B191FF']],
+            ['MarkBackgroundColor', 'markBackgroundColor', '--xlsx-viewer-md-mark-background', ['火焰橙', '玫瑰红', '紫色'], ['#FF4E00', '#E03E6B', '#7C3FA0']],
             ['HeadingColor', 'headingColor', '--xlsx-viewer-md-heading-color', ['蓝色', '栗子色', '玫瑰红', '紫色'], ['#569CD6', '#C48354', '#E03E6B', '#B191FF']]
         ];
         for (const [id, key, variable, names, values] of fields) {
@@ -391,9 +391,13 @@ async function previewColorPresets() {
             });
             assert.equal(w.document.documentElement.style.getPropertyValue(variable), values[1]);
         }
-        w.postMessage({ command: 'markdownAppearanceUpdated', appearance: { previewBoldTextColor: '#B191FF', headingColor: '#C48354', markBackgroundColor: '#E03E6B' } }, '*');
-        await wait(30);
+        w.postMessage({ command: 'markdownAppearanceUpdated', appearance: { previewBoldTextColor: '#B191FF', headingColor: '#C48354', markBackgroundColor: '#7C3FA0' } }, '*');
+        await wait(1100);
         assert.equal(w.document.getElementById('txtPreviewBoldTextColor').value, '#B191FF');
+        assert.equal(w.document.documentElement.style.getPropertyValue('--xlsx-viewer-md-mark-background'), '#7C3FA0');
+        w.postMessage({ command: 'markdownAppearanceUpdated', failed: true, appearance: { previewBoldTextColor: '#B191FF' } }, '*');
+        await wait(30);
+        assert.equal(w.document.getElementById('toastNotification').getAttribute('role'), 'alert');
         w.document.getElementById('toggleEditModeButton').click();
         await wait(90);
         assert.equal(w.document.getElementById('markdownEditor').value, source);

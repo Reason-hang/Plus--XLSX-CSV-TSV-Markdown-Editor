@@ -4,7 +4,7 @@ import * as path from 'path';
 import { validateWebviewMessage } from './shared/webviewMessageSchema';
 import { MdToolbarStorage } from './shared/mdToolbarStorage';
 import { MarkdownThemeService } from './shared/markdownThemeService';
-import { isMarkdownAppearanceColorKey, markdownAppearanceColorKeys, normalizeMarkdownAppearanceColor, resolveMarkdownAppearanceColor } from './shared/markdownAppearancePresets';
+import { isMarkdownAppearanceColorKey, markdownAppearanceColorKeys, normalizeMarkdownAppearanceColor, resolveMarkdownAppearanceColor, type MarkdownAppearanceColorKey } from './shared/markdownAppearancePresets';
 import { isPathWithin, isPathWithinRealpath } from './shared/pathSafety';
 import { isAllowedExternalUri } from './shared/externalUri';
 import { writeBufferFileAtomically, writeTextFileAtomically } from './shared/atomicFile';
@@ -114,13 +114,56 @@ export class MDEditorProvider implements vscode.CustomReadonlyEditorProvider, vs
         await vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(path.dirname(cssFile)));
     }
 
+    private runAppearanceColorWrite(operation: () => Promise<void>): Promise<void> {
+        const task = this.appearanceColorWrites.then(operation);
+        this.appearanceColorWrites = task.catch(() => undefined);
+        return task;
+    }
+
+    private pendingAppearanceColorKey(key: MarkdownAppearanceColorKey): string {
+        return `md.appearancePresetPending.${key}`;
+    }
+
+    private async persistAppearanceColor(key: MarkdownAppearanceColorKey, color: string): Promise<void> {
+        const setting = `md.${key}`;
+        const stateKey = this.pendingAppearanceColorKey(key);
+        const cfg = vscode.workspace.getConfiguration('xlsxViewer');
+        // A window open during a VSIX update may run the new Webview before its setting is registered.
+        if (cfg.inspect(setting)?.defaultValue === undefined) {
+            await this.context.globalState.update(stateKey, color);
+            return;
+        }
+        await cfg.update(setting, color, vscode.ConfigurationTarget.Global);
+        if (this.context.globalState.get(stateKey) !== undefined) {
+            await this.context.globalState.update(stateKey, undefined);
+        }
+    }
+
+    private async restorePendingAppearanceColors(): Promise<void> {
+        await this.runAppearanceColorWrite(async () => {
+            const cfg = vscode.workspace.getConfiguration('xlsxViewer');
+            for (const key of markdownAppearanceColorKeys) {
+                const pending = normalizeMarkdownAppearanceColor(key, this.context.globalState.get(this.pendingAppearanceColorKey(key)));
+                if (pending && cfg.inspect(`md.${key}`)?.defaultValue !== undefined) {
+                    try {
+                        await this.persistAppearanceColor(key, pending);
+                    } catch (error) {
+                        // The confirmed choice is still readable from extension state.
+                        console.error('Failed to migrate pending Markdown preview color:', error);
+                    }
+                }
+            }
+        });
+    }
+
     private getAppearanceSettings(): Record<string, string> {
         const cfg = vscode.workspace.getConfiguration('xlsxViewer');
         const appearance = Object.fromEntries(Object.entries(appearanceDefaults).map(([key, fallback]) =>
             [key, sanitizeAppearanceValue(cfg.get(`md.${key}`, fallback), fallback)]
         ));
         for (const key of markdownAppearanceColorKeys) {
-            appearance[key] = resolveMarkdownAppearanceColor(key, cfg.get(`md.${key}`));
+            const pending = normalizeMarkdownAppearanceColor(key, this.context.globalState.get(this.pendingAppearanceColorKey(key)));
+            appearance[key] = pending ?? resolveMarkdownAppearanceColor(key, cfg.get(`md.${key}`));
         }
         return appearance;
     }
@@ -498,6 +541,7 @@ export class MDEditorProvider implements vscode.CustomReadonlyEditorProvider, vs
                             }
 
                             // Send settings
+                            await this.restorePendingAppearanceColors();
                             const cfg = vscode.workspace.getConfiguration('xlsxViewer');
                             const settings = {
                                 stickyToolbar: cfg.get('md.stickyToolbar', true),
@@ -608,17 +652,26 @@ export class MDEditorProvider implements vscode.CustomReadonlyEditorProvider, vs
                             const cfg = vscode.workspace.getConfiguration('xlsxViewer');
                             if (Object.keys(s).length === 1 && s.appearance && typeof s.appearance === 'object') {
                                 const entries = Object.entries(s.appearance);
+                                let failed = false;
                                 if (entries.length === 1) {
                                     const [key, value] = entries[0];
-                                    const color = isMarkdownAppearanceColorKey(key) ? normalizeMarkdownAppearanceColor(key, value) : undefined;
-                                    if (color) {
-                                        this.appearanceColorWrites = this.appearanceColorWrites
-                                            .then(() => cfg.update(`md.${key}`, color, vscode.ConfigurationTarget.Global))
-                                            .catch(error => { console.error('Failed to persist Markdown preview color:', error); });
-                                        await this.appearanceColorWrites;
+                                    if (isMarkdownAppearanceColorKey(key)) {
+                                        const color = normalizeMarkdownAppearanceColor(key, value);
+                                        if (color) {
+                                            try {
+                                                await this.runAppearanceColorWrite(() => this.persistAppearanceColor(key, color));
+                                            } catch (error) {
+                                                failed = true;
+                                                console.error('Failed to persist Markdown preview color:', error);
+                                            }
+                                        }
                                     }
                                 }
-                                await webviewPanel.webview.postMessage({ command: 'markdownAppearanceUpdated', appearance: this.getAppearanceSettings() });
+                                const response = { command: 'markdownAppearanceUpdated', appearance: this.getAppearanceSettings() };
+                                for (const panel of this.panels) {
+                                    if (panel !== webviewPanel && !failed) void panel.webview.postMessage(response);
+                                }
+                                await webviewPanel.webview.postMessage({ ...response, failed });
                                 break;
                             }
                             if (typeof s.autoSaveDelayOverride === 'number') {

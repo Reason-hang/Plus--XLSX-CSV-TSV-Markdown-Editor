@@ -22,5 +22,8 @@ export function normalizeMarkdownAppearanceColor(key: MarkdownAppearanceColorKey
 }
 
 export function resolveMarkdownAppearanceColor(key: MarkdownAppearanceColorKey, value: unknown): string {
+    if (key === 'markBackgroundColor' && typeof value === 'string' && value.trim().toUpperCase() === '#B191FF') {
+        return '#7C3FA0';
+    }
     return normalizeMarkdownAppearanceColor(key, value) ?? markdownAppearancePresets[key].default;
 }

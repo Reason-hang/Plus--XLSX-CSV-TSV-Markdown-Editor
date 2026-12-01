@@ -13,6 +13,10 @@ let choice;
 let trustedRoots = [];
 const configValues = new Map();
 const configUpdates = [];
+const properties = require('../package.json').contributes.configuration.properties;
+const boldSetting = 'md.previewBoldTextColor';
+let boldRegistered = true;
+let boldWriteFails = false;
 const vscode = {
     Uri: { file: uri, parse: value => uri(fileURLToPath(value)), joinPath: (base, ...parts) => uri(path.join(base.fsPath, ...parts)) },
     commands: { executeCommand: async () => {} },
@@ -30,8 +34,13 @@ const vscode = {
         getWorkspaceFolder: () => undefined,
         getConfiguration: () => ({
             get: (key, fallback) => key === 'md.externalResourceRoots' ? trustedRoots : configValues.get(key) ?? fallback,
+            inspect: key => ({
+                defaultValue: key === boldSetting && !boldRegistered ? undefined : properties['xlsxViewer.' + key]?.default,
+                globalValue: configValues.get(key)
+            }),
             update: async (key, value, target) => {
                 configUpdates.push([key, value, target]);
+                if (key === boldSetting && (!boldRegistered || boldWriteFails)) throw new Error('模拟宿主拒绝写入颜色');
                 configValues.set(key, value);
             }
         }),
@@ -110,7 +119,7 @@ async function scenario(kind) {
         provider.getWebviewContent = () => '';
         if (kind === 'snapshot') {
             configValues.set('md.headingColor', '#123456');
-            configValues.set('md.markBackgroundColor', '#e03e6b');
+            configValues.set('md.markBackgroundColor', '#b191ff');
         }
         await provider.resolveCustomEditor({ uri: uri(documentPath) }, panel, {});
         assert.ok(receive, 'provider failed to register its message handler');
@@ -118,11 +127,12 @@ async function scenario(kind) {
         if (kind === 'snapshot') {
             const colors = sent.find(message => message.command === 'initSettings').settings.appearance;
             assert.equal(colors.previewBoldTextColor, '#FDB833');
-            assert.equal(colors.markBackgroundColor, '#E03E6B');
+            assert.equal(colors.markBackgroundColor, '#7C3FA0');
             assert.equal(colors.headingColor, '#569CD6');
             const choose = appearance => receive({ command: 'updateSettings', settings: { appearance } });
             await choose({ headingColor: '#EO3E6B' });
             await choose({ headingColor: '#FDB833' });
+            await choose({ markBackgroundColor: '#B191FF' });
             await choose({ headingColor: '#C48354', markBackgroundColor: '#B191FF' });
             assert.equal(configUpdates.length, 0, 'reject malformed, cross-palette and multi-key writes');
             await Promise.all([
@@ -134,6 +144,7 @@ async function scenario(kind) {
                 ['md.previewBoldTextColor', '#E03E6B', vscode.ConfigurationTarget.Global]
             ]);
             assert.equal(configValues.get('md.headingColor'), '#123456', 'unrelated legacy values must not be rewritten');
+            assert.equal(configValues.get('md.markBackgroundColor'), '#b191ff', 'legacy purple is translated on read only');
             const initial = sent.find(message => message.command === 'toolbarLayoutUpdated');
             const layout = { version: 1, order: ['search', 'rtl'], hidden: ['rtl'] };
             await receive({ command: 'saveMdToolbarLayout', layout, revision: initial.revision, requestId: 'save-1' });
@@ -151,6 +162,40 @@ async function scenario(kind) {
             await reopenReceive({ command: 'webviewReady' });
             assert.deepStrictEqual(reopened.find(message => message.command === 'toolbarLayoutUpdated').layout.hidden, ['rtl']);
             assert.equal(reopened.find(message => message.command === 'initSettings').settings.appearance.previewBoldTextColor, '#E03E6B');
+
+            const pendingBold = 'md.appearancePresetPending.previewBoldTextColor';
+            boldRegistered = false;
+            await choose({ previewBoldTextColor: '#FDB833' });
+            await choose({ previewBoldTextColor: '#B191FF' });
+            const confirmation = sent.filter(message => message.command === 'markdownAppearanceUpdated').at(-1);
+            assert.equal(confirmation.failed, false);
+            assert.equal(confirmation.appearance.previewBoldTextColor, '#B191FF');
+            assert.equal(stateData.get(pendingBold), '#B191FF');
+            assert.equal(configUpdates.length, 2, 'do not call update for a missing registration');
+            const reopenedColor = async () => {
+                await reopenReceive({ command: 'webviewReady' });
+                return reopened.filter(message => message.command === 'initSettings').at(-1).settings.appearance.previewBoldTextColor;
+            };
+            assert.equal(await reopenedColor(), '#B191FF');
+
+            boldRegistered = true;
+            boldWriteFails = true;
+            assert.equal(await reopenedColor(), '#B191FF', 'failed migration must keep the confirmed color');
+            assert.equal(stateData.get(pendingBold), '#B191FF');
+            boldWriteFails = false;
+            assert.equal(await reopenedColor(), '#B191FF');
+            assert.equal(configValues.get(boldSetting), '#B191FF');
+            assert.equal(stateData.get(pendingBold), undefined);
+
+            boldWriteFails = true;
+            await choose({ previewBoldTextColor: '#E03E6B' });
+            const failure = sent.filter(message => message.command === 'markdownAppearanceUpdated').at(-1);
+            assert.equal(failure.failed, true);
+            assert.equal(failure.appearance.previewBoldTextColor, '#B191FF');
+            assert.equal(stateData.get(pendingBold), undefined, 'registered write failures must be surfaced');
+            boldWriteFails = false;
+            await choose({ markBackgroundColor: '#7C3FA0' });
+            assert.equal(configValues.get('md.markBackgroundColor'), '#7C3FA0');
             nextProvider.dispose();
             configValues.clear();
             configUpdates.length = 0;
@@ -335,5 +380,5 @@ async function verifyMarkdownPrintFallback() {
     for (const kind of ['snapshot', 'legacy', 'corrupt']) await scenario(kind);
     await verifyMarkdownEncoding();
     await verifyMarkdownPrintFallback();
-    console.log('Markdown Provider 测试：预设颜色单键写入与重开、工具栏布局、历史、保存、编码和打印回退均通过。');
+    console.log('Markdown Provider 测试：颜色单键写入、未注册时持久化、重开、恢复注册和失败回执通过，工具栏、历史、保存、编码和打印回退通过。');
 })().catch(error => { console.error(error); process.exitCode = 1; });

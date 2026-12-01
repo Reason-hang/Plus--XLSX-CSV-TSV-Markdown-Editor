@@ -360,7 +360,8 @@ const appearanceColorNames: Record<string, [string, string]> = {
     '#569CD6': ['蓝色', 'Blue'],
     '#C48354': ['栗子色', 'Chestnut'],
     '#E03E6B': ['玫瑰红', 'Rose Red'],
-    '#B191FF': ['紫色', 'Purple']
+    '#B191FF': ['紫色', 'Purple'],
+    '#7C3FA0': ['紫色', 'Purple']
 };
 
 function appearanceInputId(key: string): string {
@@ -3874,6 +3875,7 @@ window.addEventListener('message', (event) => {
 
         case 'markdownAppearanceUpdated':
             applySettings({ appearance: m.appearance }, false);
+            if (m.failed) showToast(I18n.t('toast.appearanceColorSaveFailed', '颜色保存失败，已恢复上次保存的颜色，请重试。'), true);
             break;
 
         case 'saveResult':
